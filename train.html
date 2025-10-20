@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SCBRL Trip Estimator – Flexible Mode</title>
+  <style>
+    /*
+      A streamlined version of the SCBRL trip estimator. This page provides two
+      modes: a quick estimate using preset first/last‑mile distances and a
+      detailed estimate where users may enter their actual origin and
+      destination addresses. The design intentionally omits any background
+      images for simplicity and focuses on accessibility. It relies on the
+      Nominatim geocoding service for address lookups when in detailed mode.
+    */
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #fafafa;
+    }
+    .container {
+      max-width: 700px;
+      margin: 1.5rem auto;
+      padding: 1.5rem 2rem;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.7rem;
+    }
+    form label {
+      display: block;
+      margin-top: 1rem;
+      font-weight: bold;
+    }
+    select,
+    input[type="text"] {
+      width: 100%;
+      padding: 0.5rem;
+      margin-top: 0.25rem;
+      box-sizing: border-box;
+    }
+    .mode-selector {
+      margin: 1rem 0;
+      font-weight: bold;
+    }
+    button {
+      margin-top: 1.5rem;
+      padding: 0.6rem 1.5rem;
+      font-size: 1rem;
+      border: none;
+      background: #1976d2;
+      color: #fff;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #135da1;
+    }
+    .results {
+      margin-top: 2rem;
+      padding: 1rem;
+      background: #f6f6f6;
+      border-radius: 4px;
+    }
+    small {
+      display: block;
+      margin-top: 1.2rem;
+      font-size: 0.85rem;
+      color: #555;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Santa Cruz Branch Rail Trip Estimator</h1>
+    <p>
+      Estimate your travel time along the Santa Cruz Branch Rail Line (SCBRL)
+      either by selecting preset first/last‑mile distances or by entering your
+      actual origin and destination addresses. Rail travel times are based on
+      two scenarios: the <strong>current</strong> end‑to‑end schedule of 73 minutes,
+      which reflects how the track is configured today with its existing curves
+      and speed restrictions, and a <strong>best‑case</strong> schedule of 45 minutes,
+      which assumes new land right‑of‑way is procured to straighten and
+      upgrade the line so trains can travel faster. Car time is computed using
+      an average highway speed of 42.6 mph (as reported by Travelmath for the
+      Watsonville–Santa Cruz corridor【646671985477932†L5-L29】).
+    </p>
+    <form id="tripForm">
+      <label>
+        Starting station:
+        <select id="startStation"></select>
+      </label>
+      <label>
+        Ending station:
+        <select id="endStation"></select>
+      </label>
+      <div class="mode-selector">
+        Mode:
+        <label><input type="radio" name="mode" value="distance" checked /> Quick (select distance)</label>
+        <label><input type="radio" name="mode" value="address" /> Detailed (enter addresses)</label>
+      </div>
+      <div id="distanceInputs">
+        <label>
+          Distance from home to start station:
+          <select id="firstMile">
+            <option value="0.25">¼ mile</option>
+            <option value="0.5">½ mile</option>
+            <option value="0.75">¾ mile</option>
+            <option value="1">1 mile</option>
+          </select>
+        </label>
+        <label>
+          Distance from end station to destination:
+          <select id="lastMile">
+            <option value="0.25">¼ mile</option>
+            <option value="0.5">½ mile</option>
+            <option value="0.75">¾ mile</option>
+            <option value="1">1 mile</option>
+          </select>
+        </label>
+      </div>
+      <div id="addressInputs" style="display: none;">
+        <label>
+          Your origin address:
+          <input type="text" id="originAddr" placeholder="e.g. 123 Main St, Watsonville, CA" />
+        </label>
+        <label>
+          Your destination address:
+          <input type="text" id="destAddr" placeholder="e.g. 700 Ocean St, Santa Cruz, CA" />
+        </label>
+      </div>
+      <button type="submit">Estimate Trip</button>
+    </form>
+    <div class="results" id="results" style="display: none;"></div>
+    <small>
+      Note: When using addresses, the calculator geocodes your locations via the
+      public Nominatim API and computes straight‑line distances. Actual walking
+      distances may vary depending on available paths and street networks. The
+      car time is an approximation based on typical highway speeds (42.6 mph as
+      reported for the Watsonville–Santa Cruz corridor【646671985477932†L5-L29】) and is not
+      real‑time. Rail travel times scale linearly with distance from the
+      full‑corridor durations: 73 minutes for the current schedule (reflecting
+      the existing rail geometry) and 45 minutes for the best‑case schedule,
+      which assumes new land right‑of‑way acquisition to straighten curves and
+      increase train speeds.
+      For commute periods — morning (7–9 AM) and evening (4–6 PM) —
+      approximately 20 minutes of delay should be added to the base driving
+      time to estimate the commute drive time. This simple adjustment reflects
+      typical rush‑hour congestion for both northbound and southbound travel.
+    </small>
+  </div>
+  <script>
+    // Station list with approximate coordinates
+    const stations = [
+      { id: 1, name: "Pajaro", lat: 36.899, lon: -121.754 },
+      { id: 2, name: "Watsonville Downtown", lat: 36.910, lon: -121.757 },
+      { id: 3, name: "Aptos Station", lat: 36.978, lon: -121.904 },
+      { id: 4, name: "New Brighton/Cabrillo Station", lat: 36.988, lon: -121.933 },
+      { id: 5, name: "Capitola Station", lat: 36.973, lon: -121.952 },
+      { id: 6, name: "17th Ave Station", lat: 36.972, lon: -121.987 },
+      { id: 7, name: "Seabright Station", lat: 36.967, lon: -122.010 },
+      { id: 8, name: "Beach Street Station (SC Wharf, Depot Park, Boardwalk)", lat: 36.964, lon: -122.023 },
+      { id: 9, name: "Natural Bridges Station", lat: 36.957, lon: -122.058 }
+    ];
+    const order = stations.map(s => s.name);
+    const currentFullRunMinutes = 73;
+    const bestFullRunMinutes = 45;
+    const walkingSpeed = 3;   // mph
+    const carSpeed = 42.6;    // mph
+
+    // Convert degrees to radians
+    function toRad(deg) { return (deg * Math.PI) / 180; }
+    // Haversine formula to compute miles between two points
+    function haversine(lat1, lon1, lat2, lon2) {
+      const R = 3958.8;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+    // Compute total route distance once
+    function totalRouteDistance() {
+      let total = 0;
+      for (let i = 0; i < order.length - 1; i++) {
+        const s1 = stations.find(s => s.name === order[i]);
+        const s2 = stations.find(s => s.name === order[i+1]);
+        total += haversine(s1.lat, s1.lon, s2.lat, s2.lon);
+      }
+      return total;
+    }
+    const totalDist = totalRouteDistance();
+    // Compute segment distance between two stations along the corridor
+    function distanceBetweenStations(startName, endName) {
+      const startIndex = order.indexOf(startName);
+      const endIndex = order.indexOf(endName);
+      if (startIndex === -1 || endIndex === -1) return 0;
+      let dist = 0;
+      const step = startIndex < endIndex ? 1 : -1;
+      for (let i = startIndex; i !== endIndex; i += step) {
+        const s1 = stations.find(s => s.name === order[i]);
+        const s2 = stations.find(s => s.name === order[i + step]);
+        dist += haversine(s1.lat, s1.lon, s2.lat, s2.lon);
+      }
+      return dist;
+    }
+    // Geocode an address via Nominatim
+    async function geocode(address) {
+      const url = 'https://nominatim.openstreetmap.org/search?format=json&q=' + encodeURIComponent(address);
+      const response = await fetch(url, {
+        headers: { 'User-Agent': 'scbrl-trip-estimator/1.0 (example@example.com)' }
+      });
+      if (!response.ok) throw new Error('Geocoding failed');
+      const data = await response.json();
+      if (!data || data.length === 0) throw new Error('Address not found');
+      return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
+    }
+    // Populate station selectors
+    const startSelect = document.getElementById('startStation');
+    const endSelect = document.getElementById('endStation');
+    stations.forEach(s => {
+      const opt1 = document.createElement('option');
+      opt1.value = s.name;
+      opt1.textContent = `${s.id}. ${s.name}`;
+      startSelect.appendChild(opt1);
+      const opt2 = opt1.cloneNode(true);
+      endSelect.appendChild(opt2);
+    });
+    endSelect.value = stations[stations.length - 1].name;
+    // Toggle between distance and address modes
+    document.querySelectorAll('input[name="mode"]').forEach(radio => {
+      radio.addEventListener('change', () => {
+        const mode = document.querySelector('input[name="mode"]:checked').value;
+        document.getElementById('distanceInputs').style.display = mode === 'distance' ? 'block' : 'none';
+        document.getElementById('addressInputs').style.display = mode === 'address' ? 'block' : 'none';
+      });
+    });
+    // Form submission handler
+    document.getElementById('tripForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const startName = startSelect.value;
+      const endName = endSelect.value;
+      if (startName === endName) {
+        alert('Please choose different start and end stations.');
+        return;
+      }
+      const segmentDistance = distanceBetweenStations(startName, endName);
+      const fraction = segmentDistance / totalDist;
+      const railTimeCurrent = currentFullRunMinutes * fraction;
+      const railTimeBest = bestFullRunMinutes * fraction;
+      const mode = document.querySelector('input[name="mode"]:checked').value;
+      let firstDist, lastDist, firstTime, lastTime;
+      if (mode === 'distance') {
+        firstDist = parseFloat(document.getElementById('firstMile').value);
+        lastDist = parseFloat(document.getElementById('lastMile').value);
+        firstTime = (firstDist / walkingSpeed) * 60;
+        lastTime = (lastDist / walkingSpeed) * 60;
+      } else {
+        // Detailed mode: geocode addresses
+        const origin = document.getElementById('originAddr').value.trim();
+        const dest = document.getElementById('destAddr').value.trim();
+        if (!origin || !dest) {
+          alert('Please enter both origin and destination addresses.');
+          return;
+        }
+        try {
+          const originCoords = await geocode(origin);
+          const destCoords = await geocode(dest);
+          const startStation = stations.find(s => s.name === startName);
+          const endStation = stations.find(s => s.name === endName);
+          firstDist = haversine(originCoords.lat, originCoords.lon, startStation.lat, startStation.lon);
+          lastDist = haversine(destCoords.lat, destCoords.lon, endStation.lat, endStation.lon);
+          firstTime = (firstDist / walkingSpeed) * 60;
+          lastTime = (lastDist / walkingSpeed) * 60;
+        } catch (err) {
+          alert('Geocoding error: ' + err.message);
+          return;
+        }
+      }
+      // Compute the base car travel time assuming an average highway speed.
+      // A separate “commute drive time” will add a fixed 20‑minute buffer to
+      // reflect typical rush‑hour delays in the morning (7–9 AM) and
+      // evening (4–6 PM).
+      const baseCarTime = (segmentDistance / carSpeed) * 60;
+      const commuteCarTime = baseCarTime + 20; // add 20 minutes for commute periods
+
+      // Build result markup
+      const resultsDiv = document.getElementById('results');
+      let html = '';
+      html += `<h2>Trip summary</h2>`;
+      html += `<p><strong>Segment:</strong> ${startName} → ${endName}</p>`;
+      html += `<p><strong>Rail segment distance:</strong> ${segmentDistance.toFixed(2)} miles (of ${totalDist.toFixed(2)}‑mile corridor)</p>`;
+      html += `<p><strong>Rail time (current schedule):</strong> ${railTimeCurrent.toFixed(1)} minutes</p>`;
+      html += `<p><strong>Rail time (best case):</strong> ${railTimeBest.toFixed(1)} minutes</p>`;
+      html += `<p><strong>First‑mile distance:</strong> ${firstDist.toFixed(2)} miles (${firstTime.toFixed(1)} min)</p>`;
+      html += `<p><strong>Last‑mile distance:</strong> ${lastDist.toFixed(2)} miles (${lastTime.toFixed(1)} min)</p>`;
+      const totalCurrent = firstTime + railTimeCurrent + lastTime;
+      const totalBest = firstTime + railTimeBest + lastTime;
+      html += `<p><strong>Total time (current):</strong> ${totalCurrent.toFixed(1)} minutes</p>`;
+      html += `<p><strong>Total time (best case):</strong> ${totalBest.toFixed(1)} minutes</p>`;
+      html += `<p><strong>Estimated driving time:</strong> ${baseCarTime.toFixed(1)} minutes (based on 42.6 mph average)</p>`;
+      html += `<p><strong>Estimated commute drive time (7–9 AM &amp; 4–6 PM):</strong> ${commuteCarTime.toFixed(1)} minutes</p>`;
+      resultsDiv.innerHTML = html;
+      resultsDiv.style.display = 'block';
+    });
+  </script>
+</body>
+</html>
